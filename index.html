@@ -247,6 +247,13 @@
         if (/cust|affect|count/i.test(k) && typeof v === "number") customers = v;
         if (/etr|restor|est/i.test(k)) etr = v;
         if (/status|crew/i.test(k) && typeof v === "string") status = v;
+        if (/etr|restor|est/i.test(k)) {
+  if (typeof v === "number" && v > 1e11) {
+    etr = new Date(v).toLocaleString();
+  } else {
+    etr = v;
+  }
+}
       }
 
       let polygonCoords = null;
