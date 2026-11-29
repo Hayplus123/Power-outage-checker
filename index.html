@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Ontario Live Outage Map — Alectra & Hydro One</title>
+  <title>Ontario Live Outage Map — Alectra, Hydro One & Hydro Ottawa</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
@@ -34,11 +34,11 @@
     }
     .title { font-weight: 700; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: #22c55e; display: inline-block; }
-    .stats { display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.84rem; color: #cbd5e1; align-items: center; }
+    .stats { display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.82rem; color: #cbd5e1; align-items: center; }
     .pill { background: #0f172a; padding: 5px 10px; border-radius: 999px; border: 1px solid #334155; }
     button {
       background: #2563eb; color: #fff; border: none; padding: 6px 12px;
-      border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.84rem;
+      border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.82rem;
     }
     button:hover { background: #1d4ed8; }
     button.secondary { background: #334155; }
@@ -54,7 +54,7 @@
       position: absolute;
       top: 12px;
       right: 12px;
-      width: 320px;
+      width: 325px;
       max-height: calc(100% - 125px);
       overflow-y: auto;
       background: rgba(15, 23, 42, 0.92);
@@ -122,11 +122,12 @@
   <div id="offline-banner">OFFLINE / CONNECTION LOST — Reconnecting automatically every 5 seconds...</div>
 
   <header>
-    <div class="title"><span class="dot" id="status-dot"></span> Ontario Outage Monitor (Alectra + Hydro One)</div>
+    <div class="title"><span class="dot" id="status-dot"></span> Ontario Outage Monitor</div>
     <div class="stats">
       <span class="pill" id="outage-count">Outages: --</span>
       <span class="pill" id="cust-count">Customers Out: --</span>
-      <span class="pill" id="honi-status">Hydro One: Checking...</span>
+      <span class="pill" id="honi-status">Hydro One: --</span>
+      <span class="pill" id="ottawa-status">Hydro Ottawa: --</span>
       <span class="pill" id="updated-time">Status: Starting...</span>
       <button class="secondary" onclick="zoomToOutages()">Zoom to Outages</button>
       <button onclick="fetchAllUtilities()">Refresh Now</button>
@@ -138,7 +139,7 @@
 
     <div id="incident-panel">
       <h3>Active Outages & Severity</h3>
-      <div id="incident-list" style="color:#94a3b8;">Checking Alectra & Hydro One...</div>
+      <div id="incident-list" style="color:#94a3b8;">Checking utilities...</div>
     </div>
 
     <div id="legend">
@@ -154,19 +155,10 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
-    // Optional: If kubra.io blocks direct browser requests (CORS), set this to a Google Apps Script web app URL
-    const HYDRO_ONE_PROXY_URL = "https://script.google.com/macros/s/AKfycby43wG0taLfMzPLYscLv1UFLfkViIdlyEtEv-VAeJUIH5MWWjfnyuFce14SJijMNqnw/exec";
+    const KUBRA_PROXY_URL = "https://script.google.com/macros/s/AKfycby43wG0taLfMzPLYscLv1UFLfkViIdlyEtEv-VAeJUIH5MWWjfnyuFce14SJijMNqnw/exec";
 
     const ALECTRA_SERVICE = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/DEV_Outage_Layers/FeatureServer";
     const ALECTRA_BOUNDARY = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/Alectra_Service_Areas/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson";
-
-    const HONI_STATE_URL = "https://kubra.io/stormcenter/api/v1/stormcenters/b8d8094c-3809-49e5-bf8b-1ddd27f6e12d/views/5c2283d7-eff9-4f7e-966b-3afd90d8a6b9/currentState?preview=false";
-    const HONI_DATA_ID = "293deaa7-90e9-46f3-8d1a-2f68ed0c5ea9";
-    const HONI_CLUSTERS = [
-      "02131", "03020", "03021", "03030", "02133",
-      "03022", "03023", "03032", "02311", "03200",
-      "03201", "03210"
-    ];
 
     const map = L.map("map").setView([44.2, -79.5], 7);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -204,22 +196,6 @@
       const customerSpread = Math.sqrt(Math.max(1, customers)) * 50;
       const mult = /storm|feeder|substation|transmission/i.test(cause || "") ? 1.4 : 1.0;
       return Math.min(4500, Math.max(300, Math.round((baseRadius + customerSpread) * mult)));
-    }
-
-    // Decodes Google Encoded Polyline used by KUBRA geometry strings
-    function decodePolyline(str) {
-      if (!str || typeof str !== "string") return [];
-      let index = 0, lat = 0, lng = 0, coords = [];
-      while (index < str.length) {
-        let b, shift = 0, result = 0;
-        do { b = str.charCodeAt(index++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
-        lat += ((result & 1) ? ~(result >> 1) : (result >> 1));
-        shift = 0; result = 0;
-        do { b = str.charCodeAt(index++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
-        lng += ((result & 1) ? ~(result >> 1) : (result >> 1));
-        coords.push([lat / 1e5, lng / 1e5]);
-      }
-      return coords;
     }
 
     function setOfflineState(offline, reason) {
@@ -288,8 +264,7 @@
       }
 
       if (!siteLatLng && polygonCoords && polygonCoords.length) {
-        const bounds = L.latLngBounds(polygonCoords);
-        siteLatLng = bounds.getCenter();
+        siteLatLng = L.latLngBounds(polygonCoords).getCenter();
       }
 
       return {
@@ -301,8 +276,7 @@
         etr,
         status,
         siteLatLng,
-        polygonCoords,
-        rawProps: props
+        polygonCoords
       };
     }
 
@@ -328,80 +302,36 @@
       }));
 
       if (okCount === 0) throw new Error("Alectra fetch failed");
-
       const features = results.flatMap(r => Array.isArray(r.features) ? r.features : []);
       return features.map(normalizeAlectraFeature).filter(item => item.siteLatLng);
     }
 
-    async function fetchHydroOne() {
-      const honiBadge = document.getElementById("honi-status");
+    async function fetchKubraProxy() {
+      const honiPill = document.getElementById("honi-status");
+      const ottawaPill = document.getElementById("ottawa-status");
 
-      // If a Google Apps Script proxy is configured, use it to avoid browser CORS blocks
-      if (HYDRO_ONE_PROXY_URL) {
-        const res = await fetch(HYDRO_ONE_PROXY_URL, { cache: "no-store" });
-        if (!res.ok) throw new Error("Hydro One proxy failed");
-        const data = await res.json();
-        honiBadge.textContent = "Hydro One: Connected";
-        return Array.isArray(data.incidents) ? data.incidents : [];
-      }
+      const res = await fetch(KUBRA_PROXY_URL, { cache: "no-store" });
+      if (!res.ok) throw new Error("Proxy HTTP " + res.status);
+      const data = await res.json();
 
-      // Direct KUBRA fetch attempt
-      const stateRes = await fetch(HONI_STATE_URL, { cache: "no-store" });
-      if (!stateRes.ok) throw new Error("Hydro One currentState blocked/failed");
-      const stateJson = await stateRes.json();
-      const dataKey = stateJson?.data?.interval_generation_data || HONI_DATA_ID;
+      const honiInfo = data.utilities && data.utilities["Hydro One"];
+      const ottawaInfo = data.utilities && data.utilities["Hydro Ottawa"];
 
-      const summaryUrl = `https://kubra.io/data/${dataKey}/public/summary-1/data.json`;
-      const summaryRes = await fetch(summaryUrl, { cache: "no-store" });
-      let summaryTotalCustomers = null;
-      if (summaryRes.ok) {
-        const sJson = await summaryRes.json();
-        summaryTotalCustomers = sJson?.summaryFileData?.totals?.total_cust_a?.val ?? null;
-      }
+      honiPill.textContent = honiInfo && honiInfo.ok
+        ? `Hydro One: ${honiInfo.summaryCustomers !== null ? honiInfo.summaryCustomers.toLocaleString() + " cust." : "OK"}`
+        : "Hydro One: Check";
 
-      const items = [];
-      await Promise.all(HONI_CLUSTERS.map(async qk => {
-        const prefix = qk.slice(0, 3);
-        const url = `https://kubra.io/cluster-data/${prefix}/e0192d42-e3c7-4d12-9872-137fb6304921/${dataKey}/public/cluster-1/${qk}.json`;
-        try {
-          const r = await fetch(url, { cache: "no-store" });
-          if (!r.ok) return;
-          const json = await r.json();
-          const list = Array.isArray(json.file_data) ? json.file_data : [];
-          list.forEach(entry => {
-            const polyEncoded = entry?.geom?.a?.[0];
-            const pointEncoded = entry?.geom?.p?.[0];
-            const polyCoords = polyEncoded ? decodePolyline(polyEncoded) : null;
-            const pointCoords = pointEncoded ? decodePolyline(pointEncoded) : null;
+      ottawaPill.textContent = ottawaInfo && ottawaInfo.ok
+        ? `Hydro Ottawa: ${ottawaInfo.summaryCustomers !== null ? ottawaInfo.summaryCustomers.toLocaleString() + " cust." : "OK"}`
+        : "Hydro Ottawa: Check";
 
-            let siteLatLng = null;
-            if (pointCoords && pointCoords.length) {
-              siteLatLng = L.latLng(pointCoords[0][0], pointCoords[0][1]);
-            } else if (polyCoords && polyCoords.length) {
-              siteLatLng = L.latLngBounds(polyCoords).getCenter();
-            }
-            if (!siteLatLng) return;
-
-            items.push({
-              utility: "Hydro One",
-              id: "honi-" + (entry.id || Math.random()),
-              cause: entry?.desc?.cause || "Under Investigation",
-              area: entry?.desc?.muni || entry?.desc?.area || `Ontario Tile ${qk}`,
-              customers: Number(entry?.cust_a?.val || 0),
-              etr: entry?.desc?.etr || "TBD",
-              status: entry?.desc?.crew_status || "Active",
-              siteLatLng,
-              polygonCoords: polyCoords && polyCoords.length >= 3 ? polyCoords : null,
-              rawProps: entry.desc || {}
-            });
-          });
-        } catch (e) {}
-      }));
-
-      honiBadge.textContent = summaryTotalCustomers !== null
-        ? `Hydro One: ${summaryTotalCustomers.toLocaleString()} cust.`
-        : `Hydro One: ${items.length} pins`;
-      return items;
+      const list = Array.isArray(data.incidents) ? data.incidents : [];
+      return list
+        .filter(item => item.siteLatLng && typeof item.siteLatLng.lat === "number" && typeof item.siteLatLng.lng === "number")
+        .map(item => ({
+          ...item,
+          siteLatLng: L.latLng(item.siteLatLng.lat, item.siteLatLng.lng)
+        }));
     }
 
     function zoomToOutages() {
@@ -424,20 +354,21 @@
       const statusEl = document.getElementById("updated-time");
       const dotEl = document.getElementById("status-dot");
       const listEl = document.getElementById("incident-list");
-      const honiBadge = document.getElementById("honi-status");
 
       try {
-        const alectraPromise = fetchAlectra();
-        const honiPromise = fetchHydroOne().catch(err => {
-          console.warn("Hydro One direct fetch note:", err.message);
-          honiBadge.textContent = "Hydro One: Needs Proxy/CORS";
-          return [];
-        });
+        const [alectraItems, kubraItems] = await Promise.all([
+          fetchAlectra(),
+          fetchKubraProxy().catch(err => {
+            console.warn("KUBRA proxy error:", err.message);
+            document.getElementById("honi-status").textContent = "Hydro One: Retry";
+            document.getElementById("ottawa-status").textContent = "Hydro Ottawa: Retry";
+            return [];
+          })
+        ]);
 
-        const [alectraItems, honiItems] = await Promise.all([alectraPromise, honiPromise]);
         setOfflineState(false);
 
-        const combined = [...alectraItems, ...honiItems];
+        const combined = [...alectraItems, ...kubraItems];
         outageLayer.clearLayers();
         listEl.innerHTML = "";
 
@@ -445,42 +376,38 @@
 
         if (combined.length > 0) {
           combined.forEach(item => {
-            totalCustomers += item.customers;
-            const sev = getSeverity(item.customers, item.cause);
+            totalCustomers += Number(item.customers || 0);
+            const sev = getSeverity(Number(item.customers || 0), item.cause);
             const hasExactArea = Array.isArray(item.polygonCoords) && item.polygonCoords.length >= 3;
-            const estRadius = estimateAffectedRadiusMeters(item.customers, item.cause);
+            const estRadius = estimateAffectedRadiusMeters(Number(item.customers || 0), item.cause);
 
             const group = L.featureGroup();
 
             if (hasExactArea) {
-              const poly = L.polygon(item.polygonCoords, {
+              group.addLayer(L.polygon(item.polygonCoords, {
                 color: sev.borderColor,
                 weight: 2.5,
                 fillColor: sev.color,
                 fillOpacity: sev.fillOpacity
-              });
-              group.addLayer(poly);
+              }));
             } else {
-              const estCircle = L.circle(item.siteLatLng, {
+              group.addLayer(L.circle(item.siteLatLng, {
                 radius: estRadius,
                 color: sev.borderColor,
                 weight: 2,
                 dashArray: "6, 4",
                 fillColor: sev.color,
                 fillOpacity: sev.fillOpacity
-              });
-              group.addLayer(estCircle);
+              }));
             }
 
-            // Site marker: Orange core + thick severity border
-            const siteMarker = L.circleMarker(item.siteLatLng, {
+            group.addLayer(L.circleMarker(item.siteLatLng, {
               radius: 10,
               color: sev.borderColor,
               weight: 4.5,
               fillColor: "#f97316",
               fillOpacity: 1
-            });
-            group.addLayer(siteMarker);
+            }));
 
             const zoneNote = hasExactArea
               ? `<div style="color:#15803d;font-size:11px;margin-top:4px;"><em>* Exact affected area from utility feed</em></div>`
@@ -530,7 +457,7 @@
           }
         } else {
           dotEl.style.background = "#22c55e";
-          listEl.innerHTML = `<div style="padding:8px 0;">No active outages reported right now across Alectra (and any connected feeds).</div>`;
+          listEl.innerHTML = `<div style="padding:8px 0;">No active outages reported right now across Alectra, Hydro One, or Hydro Ottawa.</div>`;
         }
 
         document.getElementById("outage-count").textContent = `Outages: ${combined.length}`;
