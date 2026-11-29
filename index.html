@@ -3,13 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Alectra Live Outage & Severity Monitor</title>
+  <title>Ontario Live Outage Map — Alectra & Hydro One</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
     body { background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
 
-    /* Offline / Reconnect Red Banner */
     #offline-banner {
       display: none;
       background: #dc2626;
@@ -18,14 +17,8 @@
       padding: 8px 14px;
       font-weight: 700;
       font-size: 0.88rem;
-      letter-spacing: 0.2px;
       border-bottom: 2px solid #991b1b;
       z-index: 2000;
-      animation: pulseBanner 1.6s infinite;
-    }
-    @keyframes pulseBanner {
-      0%, 100% { background: #dc2626; }
-      50% { background: #b91c1c; }
     }
 
     header {
@@ -41,11 +34,11 @@
     }
     .title { font-weight: 700; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: #22c55e; display: inline-block; }
-    .stats { display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.85rem; color: #cbd5e1; align-items: center; }
+    .stats { display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.84rem; color: #cbd5e1; align-items: center; }
     .pill { background: #0f172a; padding: 5px 10px; border-radius: 999px; border: 1px solid #334155; }
     button {
       background: #2563eb; color: #fff; border: none; padding: 6px 12px;
-      border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.85rem;
+      border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.84rem;
     }
     button:hover { background: #1d4ed8; }
     button.secondary { background: #334155; }
@@ -57,13 +50,12 @@
       filter: invert(92%) hue-rotate(180deg) brightness(95%) contrast(90%);
     }
 
-    /* Floating incident & cause panel */
     #incident-panel {
       position: absolute;
       top: 12px;
       right: 12px;
-      width: 315px;
-      max-height: calc(100% - 115px);
+      width: 320px;
+      max-height: calc(100% - 125px);
       overflow-y: auto;
       background: rgba(15, 23, 42, 0.92);
       backdrop-filter: blur(6px);
@@ -87,7 +79,6 @@
       border-radius: 6px;
       margin-bottom: 8px;
       cursor: pointer;
-      transition: background 0.15s;
     }
     .incident-card:hover { background: #334155; }
     .sev-badge {
@@ -99,8 +90,13 @@
       text-transform: uppercase;
       margin-bottom: 4px;
     }
+    .util-tag {
+      font-size: 0.72rem;
+      color: #93c5fd;
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
 
-    /* Bottom-Left Severity Legend */
     #legend {
       position: absolute;
       bottom: 20px;
@@ -123,18 +119,17 @@
   </style>
 </head>
 <body>
-  <div id="offline-banner">
-    OFFLINE / CONNECTION LOST — Reconnecting automatically every 5 seconds...
-  </div>
+  <div id="offline-banner">OFFLINE / CONNECTION LOST — Reconnecting automatically every 5 seconds...</div>
 
   <header>
-    <div class="title"><span class="dot" id="status-dot"></span> Alectra Live Outage Monitor (5s)</div>
+    <div class="title"><span class="dot" id="status-dot"></span> Ontario Outage Monitor (Alectra + Hydro One)</div>
     <div class="stats">
       <span class="pill" id="outage-count">Outages: --</span>
       <span class="pill" id="cust-count">Customers Out: --</span>
+      <span class="pill" id="honi-status">Hydro One: Checking...</span>
       <span class="pill" id="updated-time">Status: Starting...</span>
       <button class="secondary" onclick="zoomToOutages()">Zoom to Outages</button>
-      <button onclick="fetchAllOutages()">Refresh Now</button>
+      <button onclick="fetchAllUtilities()">Refresh Now</button>
     </div>
   </header>
 
@@ -143,26 +138,37 @@
 
     <div id="incident-panel">
       <h3>Active Outages & Severity</h3>
-      <div id="incident-list" style="color:#94a3b8;">Checking Alectra feed...</div>
+      <div id="incident-list" style="color:#94a3b8;">Checking Alectra & Hydro One...</div>
     </div>
 
     <div id="legend">
       <div class="legend-title">Severity & Site Key</div>
       <div class="legend-row"><span class="site-icon-sample"></span> Incident Site (Thick Severity Border)</div>
-      <div class="legend-row"><span class="swatch" style="background:#22c55e;"></span> Level 1: Minor (< 50 cust.)</div>
+      <div class="legend-row"><span class="swatch" style="background:#22c55e;"></span> Level 1: Minor (< 50)</div>
       <div class="legend-row"><span class="swatch" style="background:#eab308;"></span> Level 2: Moderate (50–249)</div>
       <div class="legend-row"><span class="swatch" style="background:#f97316;"></span> Level 3: Elevated (250–999)</div>
       <div class="legend-row"><span class="swatch" style="background:#ef4444;"></span> Level 4: Major (1,000–4,999)</div>
-      <div class="legend-row"><span class="swatch" style="background:#090d16;border-color:#94a3b8;"></span> Level 5: Critical (5,000+ / Severe)</div>
+      <div class="legend-row"><span class="swatch" style="background:#090d16;border-color:#94a3b8;"></span> Level 5: Critical (5,000+)</div>
     </div>
   </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
-    const OUTAGE_SERVICE = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/DEV_Outage_Layers/FeatureServer";
-    const SERVICE_AREA_URL = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/Alectra_Service_Areas/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson";
+    // Optional: If kubra.io blocks direct browser requests (CORS), set this to a Google Apps Script web app URL
+    const HYDRO_ONE_PROXY_URL = "";
 
-    const map = L.map("map").setView([43.65, -79.55], 9);
+    const ALECTRA_SERVICE = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/DEV_Outage_Layers/FeatureServer";
+    const ALECTRA_BOUNDARY = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/Alectra_Service_Areas/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson";
+
+    const HONI_STATE_URL = "https://kubra.io/stormcenter/api/v1/stormcenters/b8d8094c-3809-49e5-bf8b-1ddd27f6e12d/views/5c2283d7-eff9-4f7e-966b-3afd90d8a6b9/currentState?preview=false";
+    const HONI_DATA_ID = "293deaa7-90e9-46f3-8d1a-2f68ed0c5ea9";
+    const HONI_CLUSTERS = [
+      "02131", "03020", "03021", "03030", "02133",
+      "03022", "03023", "03032", "02311", "03200",
+      "03201", "03210"
+    ];
+
+    const map = L.map("map").setView([44.2, -79.5], 7);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "© OpenStreetMap contributors",
       maxZoom: 19
@@ -174,7 +180,6 @@
     let isFetching = false;
     let reconnectAttempt = 0;
 
-    // 5-tier severity calculator (Green -> Yellow -> Orange -> Red -> Black)
     function getSeverity(customers, cause) {
       const c = (cause || "").toLowerCase();
       const isEmergencyCause = /accident|collision|vehicle|fire|downed|wire|storm|emergency/.test(c);
@@ -194,19 +199,33 @@
       return { level: 1, label: "Minor", color: "#22c55e", borderColor: "#22c55e", textColor: "#0f172a", fillOpacity: 0.35 };
     }
 
-    // Advanced fallback radius estimation (in meters) when polygon geometry is missing
     function estimateAffectedRadiusMeters(customers, cause) {
-      const baseRadius = 220;
-      const customerSpread = Math.sqrt(Math.max(1, customers)) * 45;
-      const causeMultiplier = /storm|feeder|substation|transmission/i.test(cause || "") ? 1.4 : 1.0;
-      return Math.min(3500, Math.max(250, Math.round((baseRadius + customerSpread) * causeMultiplier)));
+      const baseRadius = 250;
+      const customerSpread = Math.sqrt(Math.max(1, customers)) * 50;
+      const mult = /storm|feeder|substation|transmission/i.test(cause || "") ? 1.4 : 1.0;
+      return Math.min(4500, Math.max(300, Math.round((baseRadius + customerSpread) * mult)));
+    }
+
+    // Decodes Google Encoded Polyline used by KUBRA geometry strings
+    function decodePolyline(str) {
+      if (!str || typeof str !== "string") return [];
+      let index = 0, lat = 0, lng = 0, coords = [];
+      while (index < str.length) {
+        let b, shift = 0, result = 0;
+        do { b = str.charCodeAt(index++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+        lat += ((result & 1) ? ~(result >> 1) : (result >> 1));
+        shift = 0; result = 0;
+        do { b = str.charCodeAt(index++) - 63; result |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+        lng += ((result & 1) ? ~(result >> 1) : (result >> 1));
+        coords.push([lat / 1e5, lng / 1e5]);
+      }
+      return coords;
     }
 
     function setOfflineState(offline, reason) {
       const banner = document.getElementById("offline-banner");
       const dotEl = document.getElementById("status-dot");
       const statusEl = document.getElementById("updated-time");
-
       if (offline) {
         reconnectAttempt += 1;
         banner.style.display = "block";
@@ -222,12 +241,12 @@
     window.addEventListener("offline", () => setOfflineState(true, "Browser Offline"));
     window.addEventListener("online", () => {
       setOfflineState(false);
-      fetchAllOutages();
+      fetchAllUtilities();
     });
 
-    async function loadServiceBoundary() {
+    async function loadAlectraBoundary() {
       try {
-        const res = await fetch(SERVICE_AREA_URL);
+        const res = await fetch(ALECTRA_BOUNDARY);
         if (!res.ok) return;
         const geojson = await res.json();
         L.geoJSON(geojson, {
@@ -235,33 +254,16 @@
             color: "#38bdf8",
             weight: 1.5,
             fillColor: "#38bdf8",
-            fillOpacity: 0.03,
+            fillOpacity: 0.025,
             dashArray: "4, 4"
           }
         }).addTo(boundaryLayer);
-      } catch (e) {
-        console.warn("Could not load boundary:", e);
-      }
+      } catch (e) {}
     }
 
-    function buildFullQueryUrl(layerIndex) {
-      const params = new URLSearchParams({
-        where: "1=1",
-        outFields: "*",
-        resultRecordCount: "2000",
-        f: "geojson"
-      });
-      return `${OUTAGE_SERVICE}/${layerIndex}/query?${params.toString()}`;
-    }
-
-    function extractDetails(props) {
-      if (!props) return { cause: "Under Investigation", area: "Alectra Territory", customers: 0, etr: "TBD", status: "Active" };
-      let cause = "Under Investigation";
-      let area = "Alectra Territory";
-      let customers = 0;
-      let etr = "TBD";
-      let status = "Active";
-
+    function normalizeAlectraFeature(feat) {
+      const props = feat.properties || {};
+      let cause = "Under Investigation", area = "Alectra Territory", customers = 0, etr = "TBD", status = "Active";
       for (const [k, v] of Object.entries(props)) {
         if (v === null || v === "") continue;
         if (/cause|reason|accident|incident|type/i.test(k) && typeof v === "string") cause = v;
@@ -270,51 +272,148 @@
         if (/etr|restor|est/i.test(k)) etr = v;
         if (/status|crew/i.test(k) && typeof v === "string") status = v;
       }
-      return { cause, area, customers, etr, status };
+
+      let polygonCoords = null;
+      let siteLatLng = null;
+
+      if (feat.geometry) {
+        if (feat.geometry.type === "Polygon") {
+          polygonCoords = feat.geometry.coordinates[0].map(([lng, lat]) => [lat, lng]);
+        } else if (feat.geometry.type === "MultiPolygon") {
+          polygonCoords = feat.geometry.coordinates[0][0].map(([lng, lat]) => [lat, lng]);
+        } else if (feat.geometry.type === "Point") {
+          const [lng, lat] = feat.geometry.coordinates;
+          siteLatLng = L.latLng(lat, lng);
+        }
+      }
+
+      if (!siteLatLng && polygonCoords && polygonCoords.length) {
+        const bounds = L.latLngBounds(polygonCoords);
+        siteLatLng = bounds.getCenter();
+      }
+
+      return {
+        utility: "Alectra Utilities",
+        id: "alectra-" + (props.OBJECTID || Math.random()),
+        cause,
+        area,
+        customers,
+        etr,
+        status,
+        siteLatLng,
+        polygonCoords,
+        rawProps: props
+      };
     }
 
-    function formatPopup(props, sev, isEstimatedZone, estRadius) {
-      const info = extractDetails(props);
-      const extraRows = Object.entries(props || {})
-        .filter(([k, v]) => v !== null && v !== "" && !/shape|objectid|globalid/i.test(k))
-        .slice(0, 8)
-        .map(([k, v]) => `<div><strong>${k}:</strong> ${v}</div>`)
-        .join("");
+    async function fetchAlectra() {
+      const urls = [0, 1, 2].map(idx => {
+        const params = new URLSearchParams({
+          where: "1=1",
+          outFields: "*",
+          resultRecordCount: "2000",
+          f: "geojson"
+        });
+        return `${ALECTRA_SERVICE}/${idx}/query?${params.toString()}`;
+      });
 
-      const zoneNote = isEstimatedZone
-        ? `<div style="color:#b45309;font-size:11px;margin-top:4px;"><em>* Affected zone estimated (~${estRadius}m radius) from customer load</em></div>`
-        : `<div style="color:#15803d;font-size:11px;margin-top:4px;"><em>* Exact affected polygon reported by Alectra</em></div>`;
+      let okCount = 0;
+      const results = await Promise.all(urls.map(async u => {
+        const res = await fetch(u, { cache: "no-store" });
+        if (res.ok) {
+          okCount += 1;
+          return res.json();
+        }
+        return { features: [] };
+      }));
 
-      return `
-        <div style="color:#0f172a;font-size:13px;line-height:1.45;min-width:215px;">
-          <div style="background:${sev.color};color:${sev.textColor};padding:4px 8px;border-radius:4px;font-weight:700;margin-bottom:6px;border:1px solid #334155;">
-            Severity: ${sev.label} (Level ${sev.level})
-          </div>
-          <div><strong>Cause / Incident:</strong> ${info.cause}</div>
-          <div><strong>Area:</strong> ${info.area}</div>
-          <div><strong>Customers Affected:</strong> ${info.customers}</div>
-          <div><strong>Crew Status:</strong> ${info.status}</div>
-          <div><strong>Est. Restoration:</strong> ${info.etr}</div>
-          ${zoneNote}
-          <hr style="margin:6px 0;border:none;border-top:1px solid #cbd5e1;"/>
-          <details>
-            <summary style="cursor:pointer;color:#475569;font-size:12px;">Raw API Fields</summary>
-            <div style="margin-top:4px;font-size:11px;">${extraRows}</div>
-          </details>
-        </div>
-      `;
+      if (okCount === 0) throw new Error("Alectra fetch failed");
+
+      const features = results.flatMap(r => Array.isArray(r.features) ? r.features : []);
+      return features.map(normalizeAlectraFeature).filter(item => item.siteLatLng);
+    }
+
+    async function fetchHydroOne() {
+      const honiBadge = document.getElementById("honi-status");
+
+      // If a Google Apps Script proxy is configured, use it to avoid browser CORS blocks
+      if (HYDRO_ONE_PROXY_URL) {
+        const res = await fetch(HYDRO_ONE_PROXY_URL, { cache: "no-store" });
+        if (!res.ok) throw new Error("Hydro One proxy failed");
+        const data = await res.json();
+        honiBadge.textContent = "Hydro One: Connected";
+        return Array.isArray(data.incidents) ? data.incidents : [];
+      }
+
+      // Direct KUBRA fetch attempt
+      const stateRes = await fetch(HONI_STATE_URL, { cache: "no-store" });
+      if (!stateRes.ok) throw new Error("Hydro One currentState blocked/failed");
+      const stateJson = await stateRes.json();
+      const dataKey = stateJson?.data?.interval_generation_data || HONI_DATA_ID;
+
+      const summaryUrl = `https://kubra.io/data/${dataKey}/public/summary-1/data.json`;
+      const summaryRes = await fetch(summaryUrl, { cache: "no-store" });
+      let summaryTotalCustomers = null;
+      if (summaryRes.ok) {
+        const sJson = await summaryRes.json();
+        summaryTotalCustomers = sJson?.summaryFileData?.totals?.total_cust_a?.val ?? null;
+      }
+
+      const items = [];
+      await Promise.all(HONI_CLUSTERS.map(async qk => {
+        const prefix = qk.slice(0, 3);
+        const url = `https://kubra.io/cluster-data/${prefix}/e0192d42-e3c7-4d12-9872-137fb6304921/${dataKey}/public/cluster-1/${qk}.json`;
+        try {
+          const r = await fetch(url, { cache: "no-store" });
+          if (!r.ok) return;
+          const json = await r.json();
+          const list = Array.isArray(json.file_data) ? json.file_data : [];
+          list.forEach(entry => {
+            const polyEncoded = entry?.geom?.a?.[0];
+            const pointEncoded = entry?.geom?.p?.[0];
+            const polyCoords = polyEncoded ? decodePolyline(polyEncoded) : null;
+            const pointCoords = pointEncoded ? decodePolyline(pointEncoded) : null;
+
+            let siteLatLng = null;
+            if (pointCoords && pointCoords.length) {
+              siteLatLng = L.latLng(pointCoords[0][0], pointCoords[0][1]);
+            } else if (polyCoords && polyCoords.length) {
+              siteLatLng = L.latLngBounds(polyCoords).getCenter();
+            }
+            if (!siteLatLng) return;
+
+            items.push({
+              utility: "Hydro One",
+              id: "honi-" + (entry.id || Math.random()),
+              cause: entry?.desc?.cause || "Under Investigation",
+              area: entry?.desc?.muni || entry?.desc?.area || `Ontario Tile ${qk}`,
+              customers: Number(entry?.cust_a?.val || 0),
+              etr: entry?.desc?.etr || "TBD",
+              status: entry?.desc?.crew_status || "Active",
+              siteLatLng,
+              polygonCoords: polyCoords && polyCoords.length >= 3 ? polyCoords : null,
+              rawProps: entry.desc || {}
+            });
+          });
+        } catch (e) {}
+      }));
+
+      honiBadge.textContent = summaryTotalCustomers !== null
+        ? `Hydro One: ${summaryTotalCustomers.toLocaleString()} cust.`
+        : `Hydro One: ${items.length} pins`;
+      return items;
     }
 
     function zoomToOutages() {
       const bounds = outageLayer.getBounds();
       if (bounds.isValid()) {
-        map.fitBounds(bounds, { padding: [60, 60], maxZoom: 14 });
+        map.fitBounds(bounds, { padding: [60, 60], maxZoom: 13 });
       } else {
-        map.setView([43.876, -79.337], 12);
+        map.setView([43.876, -79.337], 11);
       }
     }
 
-    async function fetchAllOutages() {
+    async function fetchAllUtilities() {
       if (isFetching) return;
       if (!navigator.onLine) {
         setOfflineState(true, "No Internet");
@@ -325,62 +424,44 @@
       const statusEl = document.getElementById("updated-time");
       const dotEl = document.getElementById("status-dot");
       const listEl = document.getElementById("incident-list");
+      const honiBadge = document.getElementById("honi-status");
 
       try {
-        // Require at least one valid HTTP 200 response to consider connection online
-        let successfulQueries = 0;
-        const responses = await Promise.all([0, 1, 2].map(async idx => {
-          const res = await fetch(buildFullQueryUrl(idx), { cache: "no-store" });
-          if (res.ok) {
-            successfulQueries += 1;
-            return res.json();
-          }
-          return { features: [] };
-        }));
+        const alectraPromise = fetchAlectra();
+        const honiPromise = fetchHydroOne().catch(err => {
+          console.warn("Hydro One direct fetch note:", err.message);
+          honiBadge.textContent = "Hydro One: Needs Proxy/CORS";
+          return [];
+        });
 
-        if (successfulQueries === 0) {
-          throw new Error("All Alectra endpoints failed");
-        }
-
-        // Connection succeeded: hide offline banner
+        const [alectraItems, honiItems] = await Promise.all([alectraPromise, honiPromise]);
         setOfflineState(false);
 
-        const allFeatures = responses.flatMap(r => Array.isArray(r.features) ? r.features : []);
+        const combined = [...alectraItems, ...honiItems];
         outageLayer.clearLayers();
         listEl.innerHTML = "";
 
         let totalCustomers = 0;
 
-        if (allFeatures.length > 0) {
-          allFeatures.forEach(feat => {
-            const info = extractDetails(feat.properties);
-            totalCustomers += info.customers;
-            const sev = getSeverity(info.customers, info.cause);
-            const geomType = feat.geometry ? feat.geometry.type : "";
-            const isPolygon = geomType === "Polygon" || geomType === "MultiPolygon";
-            const estRadius = estimateAffectedRadiusMeters(info.customers, info.cause);
+        if (combined.length > 0) {
+          combined.forEach(item => {
+            totalCustomers += item.customers;
+            const sev = getSeverity(item.customers, item.cause);
+            const hasExactArea = Array.isArray(item.polygonCoords) && item.polygonCoords.length >= 3;
+            const estRadius = estimateAffectedRadiusMeters(item.customers, item.cause);
 
             const group = L.featureGroup();
-            let siteLatLng = null;
 
-            if (isPolygon) {
-              // 1. Render reported affected area shaded by severity
-              const polyLayer = L.geoJSON(feat, {
-                style: {
-                  color: sev.borderColor,
-                  weight: 2.5,
-                  fillColor: sev.color,
-                  fillOpacity: sev.fillOpacity
-                }
+            if (hasExactArea) {
+              const poly = L.polygon(item.polygonCoords, {
+                color: sev.borderColor,
+                weight: 2.5,
+                fillColor: sev.color,
+                fillOpacity: sev.fillOpacity
               });
-              group.addLayer(polyLayer);
-              siteLatLng = polyLayer.getBounds().getCenter();
-            } else if (feat.geometry && feat.geometry.type === "Point") {
-              const [lng, lat] = feat.geometry.coordinates;
-              siteLatLng = L.latLng(lat, lng);
-
-              // 2. Fallback: Draw estimated affected zone circle colored by severity
-              const estZoneCircle = L.circle(siteLatLng, {
+              group.addLayer(poly);
+            } else {
+              const estCircle = L.circle(item.siteLatLng, {
                 radius: estRadius,
                 color: sev.borderColor,
                 weight: 2,
@@ -388,46 +469,55 @@
                 fillColor: sev.color,
                 fillOpacity: sev.fillOpacity
               });
-              group.addLayer(estZoneCircle);
+              group.addLayer(estCircle);
             }
 
-            // 3. Draw the Incident Site Marker (Orange core + thick 4px Severity border)
-            if (siteLatLng) {
-              const siteMarker = L.circleMarker(siteLatLng, {
-                radius: 10,
-                color: sev.borderColor,   // Thick outer border = Severity
-                weight: 4.5,
-                fillColor: "#f97316",     // Orange core = Site where it happened
-                fillOpacity: 1
-              });
-              group.addLayer(siteMarker);
-            }
+            // Site marker: Orange core + thick severity border
+            const siteMarker = L.circleMarker(item.siteLatLng, {
+              radius: 10,
+              color: sev.borderColor,
+              weight: 4.5,
+              fillColor: "#f97316",
+              fillOpacity: 1
+            });
+            group.addLayer(siteMarker);
 
-            const popupHtml = formatPopup(feat.properties, sev, !isPolygon, estRadius);
-            group.bindPopup(popupHtml);
+            const zoneNote = hasExactArea
+              ? `<div style="color:#15803d;font-size:11px;margin-top:4px;"><em>* Exact affected area from utility feed</em></div>`
+              : `<div style="color:#b45309;font-size:11px;margin-top:4px;"><em>* Estimated zone (~${estRadius}m) from customer count</em></div>`;
+
+            group.bindPopup(`
+              <div style="color:#0f172a;font-size:13px;line-height:1.45;min-width:215px;">
+                <div style="background:${sev.color};color:${sev.textColor};padding:4px 8px;border-radius:4px;font-weight:700;margin-bottom:6px;border:1px solid #334155;">
+                  ${item.utility} • ${sev.label} (Level ${sev.level})
+                </div>
+                <div><strong>Cause:</strong> ${item.cause}</div>
+                <div><strong>Area:</strong> ${item.area}</div>
+                <div><strong>Customers Out:</strong> ${item.customers}</div>
+                <div><strong>Status:</strong> ${item.status}</div>
+                <div><strong>Est. Restoration:</strong> ${item.etr}</div>
+                ${zoneNote}
+              </div>
+            `);
+
             outageLayer.addLayer(group);
 
-            // Side panel card
             const card = document.createElement("div");
             card.className = "incident-card";
             card.style.borderLeftColor = sev.borderColor;
             card.innerHTML = `
+              <div class="util-tag">${item.utility}</div>
               <span class="sev-badge" style="background:${sev.color};color:${sev.textColor};border:1px solid #475569;">
-                ${sev.label} • ${info.cause}
+                ${sev.label} • ${item.cause}
               </span>
-              <div style="font-weight:600;color:#f8fafc;">${info.area}</div>
+              <div style="font-weight:600;color:#f8fafc;">${item.area}</div>
               <div style="color:#cbd5e1;font-size:0.8rem;margin-top:2px;">
-                Customers Out: <strong>${info.customers}</strong> • ETR: ${info.etr}
-              </div>
-              <div style="color:#94a3b8;font-size:0.74rem;margin-top:2px;">
-                ${isPolygon ? "Reported affected area" : `Estimated zone (~${estRadius}m)`}
+                Customers Out: <strong>${item.customers}</strong> • ETR: ${item.etr}
               </div>
             `;
             card.onclick = () => {
               const b = group.getBounds();
-              if (b.isValid()) {
-                map.fitBounds(b, { padding: [80, 80], maxZoom: 15 });
-              }
+              if (b.isValid()) map.fitBounds(b, { padding: [80, 80], maxZoom: 14 });
               group.openPopup();
             };
             listEl.appendChild(card);
@@ -440,23 +530,23 @@
           }
         } else {
           dotEl.style.background = "#22c55e";
-          listEl.innerHTML = `<div style="padding:8px 0;">No active outages or accidents reported in Alectra's feed right now.</div>`;
+          listEl.innerHTML = `<div style="padding:8px 0;">No active outages reported right now across Alectra (and any connected feeds).</div>`;
         }
 
-        document.getElementById("outage-count").textContent = `Outages: ${allFeatures.length}`;
-        document.getElementById("cust-count").textContent = `Customers Out: ${totalCustomers}`;
+        document.getElementById("outage-count").textContent = `Outages: ${combined.length}`;
+        document.getElementById("cust-count").textContent = `Customers Out: ${totalCustomers.toLocaleString()}`;
         statusEl.textContent = `Live (5s) • ${new Date().toLocaleTimeString()}`;
       } catch (err) {
-        console.error("Connection check failed:", err);
-        setOfflineState(true, "API / Network Unreachable");
+        console.error(err);
+        setOfflineState(true, "Connection / API Error");
       } finally {
         isFetching = false;
       }
     }
 
-    loadServiceBoundary();
-    fetchAllOutages();
-    setInterval(fetchAllOutages, 5000);
+    loadAlectraBoundary();
+    fetchAllUtilities();
+    setInterval(fetchAllUtilities, 5000);
   </script>
 </body>
 </html>
