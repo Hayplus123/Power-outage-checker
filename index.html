@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Alectra Full-Territory Power Outage Map</title>
+  <title>Alectra Live Power Outage Map (5s Live)</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
     body { background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100vh; }
     header {
-      padding: 12px 16px;
+      padding: 10px 16px;
       background: #1e293b;
       border-bottom: 1px solid #334155;
       display: flex;
@@ -17,10 +17,11 @@
       gap: 10px;
       align-items: center;
       justify-content: space-between;
+      z-index: 1000;
     }
     .title { font-weight: 700; font-size: 1rem; display: flex; align-items: center; gap: 8px; }
     .dot { width: 10px; height: 10px; border-radius: 50%; background: #22c55e; display: inline-block; }
-    .stats { display: flex; flex-wrap: wrap; gap: 10px; font-size: 0.85rem; color: #cbd5e1; align-items: center; }
+    .stats { display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.85rem; color: #cbd5e1; align-items: center; }
     .pill { background: #0f172a; padding: 5px 10px; border-radius: 999px; border: 1px solid #334155; }
     button {
       background: #2563eb; color: #fff; border: none; padding: 6px 12px;
@@ -29,31 +30,82 @@
     button:hover { background: #1d4ed8; }
     button.secondary { background: #334155; }
     button.secondary:hover { background: #475569; }
-    #map { flex: 1; width: 100%; }
+    .main-container { position: relative; flex: 1; display: flex; }
+    #map { flex: 1; width: 100%; height: 100%; }
     .leaflet-tile-pane {
       filter: invert(92%) hue-rotate(180deg) brightness(95%) contrast(90%);
+    }
+    /* Floating incident & accident feed panel */
+    #incident-panel {
+      position: absolute;
+      top: 12px;
+      right: 12px;
+      width: 300px;
+      max-height: calc(100% - 24px);
+      overflow-y: auto;
+      background: rgba(15, 23, 42, 0.92);
+      backdrop-filter: blur(6px);
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 12px;
+      z-index: 999;
+      font-size: 0.85rem;
+    }
+    #incident-panel h3 {
+      font-size: 0.9rem;
+      margin-bottom: 8px;
+      color: #f8fafc;
+      border-bottom: 1px solid #334155;
+      padding-bottom: 6px;
+    }
+    .incident-card {
+      background: #1e293b;
+      border-left: 4px solid #ef4444;
+      padding: 8px 10px;
+      border-radius: 6px;
+      margin-bottom: 8px;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .incident-card:hover { background: #334155; }
+    .badge-red {
+      display: inline-block;
+      background: rgba(239, 68, 68, 0.2);
+      color: #fca5a5;
+      border: 1px solid #ef4444;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-weight: 600;
+      font-size: 0.75rem;
+      margin-bottom: 4px;
     }
   </style>
 </head>
 <body>
   <header>
-    <div class="title"><span class="dot" id="status-dot"></span> Alectra Full-Range Outage Monitor</div>
+    <div class="title"><span class="dot" id="status-dot"></span> Alectra Live Outage Monitor (5s)</div>
     <div class="stats">
-      <span class="pill" id="outage-count">Total Outages: --</span>
+      <span class="pill" id="outage-count">Outages: --</span>
       <span class="pill" id="cust-count">Customers Out: --</span>
-      <span class="pill" id="updated-time">Status: Loading...</span>
+      <span class="pill" id="updated-time">Status: Starting...</span>
       <button class="secondary" onclick="zoomToOutages()">Zoom to Outages</button>
-      <button onclick="fetchAllOutages()">Refresh</button>
+      <button onclick="fetchAllOutages()">Refresh Now</button>
     </div>
   </header>
-  <div id="map"></div>
+
+  <div class="main-container">
+    <div id="map"></div>
+    <div id="incident-panel">
+      <h3>Active Outages & Causes</h3>
+      <div id="incident-list" style="color:#94a3b8;">Checking Alectra feed...</div>
+    </div>
+  </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const OUTAGE_SERVICE = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/DEV_Outage_Layers/FeatureServer";
     const SERVICE_AREA_URL = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/Alectra_Service_Areas/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson";
 
-    // Centered broadly across Alectra's GTA / Golden Horseshoe / Barrie footprint
     const map = L.map("map").setView([43.65, -79.55], 9);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "© OpenStreetMap contributors",
@@ -62,8 +114,9 @@
 
     const boundaryLayer = L.layerGroup().addTo(map);
     const outageLayer = L.featureGroup().addTo(map);
+    let firstLoad = true;
+    let isFetching = false;
 
-    // Load Alectra's official service territory outline once
     async function loadServiceBoundary() {
       try {
         const res = await fetch(SERVICE_AREA_URL);
@@ -74,16 +127,15 @@
             color: "#38bdf8",
             weight: 1.5,
             fillColor: "#38bdf8",
-            fillOpacity: 0.04,
+            fillOpacity: 0.03,
             dashArray: "4, 4"
           }
         }).addTo(boundaryLayer);
       } catch (e) {
-        console.warn("Could not load service boundary outline:", e);
+        console.warn("Could not load boundary:", e);
       }
     }
 
-    // No geographic bounding box = maximum range supported by this API
     function buildFullQueryUrl(layerIndex) {
       const params = new URLSearchParams({
         where: "1=1",
@@ -94,44 +146,70 @@
       return `${OUTAGE_SERVICE}/${layerIndex}/query?${params.toString()}`;
     }
 
-    function formatPopup(props) {
-      if (!props || Object.keys(props).length === 0) return "<strong>Alectra Outage</strong>";
-      const rows = Object.entries(props)
-        .filter(([k, v]) => v !== null && v !== "" && !k.toLowerCase().includes("shape") && !k.toLowerCase().includes("objectid"))
-        .slice(0, 10)
-        .map(([k, v]) => `<div><strong>${k}:</strong> ${v}</div>`)
-        .join("");
-      return `<div style="color:#0f172a;font-size:13px;line-height:1.45;"><strong>Outage Details</strong><hr style="margin:4px 0;"/>${rows}</div>`;
+    // Extract key fields (Cause/Accident, Area/Municipality, Customers, ETR) regardless of exact column casing
+    function extractDetails(props) {
+      if (!props) return { cause: "Under Investigation", area: "Alectra Territory", customers: 0, etr: "TBD", status: "Active" };
+      let cause = "Under Investigation";
+      let area = "Alectra Territory";
+      let customers = 0;
+      let etr = "TBD";
+      let status = "Active";
+
+      for (const [k, v] of Object.entries(props)) {
+        if (v === null || v === "") continue;
+        if (/cause|reason|accident|incident|type/i.test(k) && typeof v === "string") cause = v;
+        if (/muni|city|town|area|region|community|location/i.test(k) && typeof v === "string") area = v;
+        if (/cust|affect|count/i.test(k) && typeof v === "number") customers = v;
+        if (/etr|restor|est/i.test(k)) etr = v;
+        if (/status|crew/i.test(k) && typeof v === "string") status = v;
+      }
+      return { cause, area, customers, etr, status };
     }
 
-    function getCustomerCount(props) {
-      if (!props) return 0;
-      for (const [key, val] of Object.entries(props)) {
-        if (/cust|affect|count/i.test(key) && typeof val === "number") {
-          return val;
-        }
-      }
-      return 0;
+    function formatPopup(props) {
+      const info = extractDetails(props);
+      const extraRows = Object.entries(props || {})
+        .filter(([k, v]) => v !== null && v !== "" && !/shape|objectid|globalid/i.test(k))
+        .slice(0, 8)
+        .map(([k, v]) => `<div><strong>${k}:</strong> ${v}</div>`)
+        .join("");
+
+      return `
+        <div style="color:#0f172a;font-size:13px;line-height:1.45;min-width:200px;">
+          <div style="background:#fee2e2;color:#991b1b;padding:4px 8px;border-radius:4px;font-weight:700;margin-bottom:6px;">
+            Cause: ${info.cause}
+          </div>
+          <div><strong>Area:</strong> ${info.area}</div>
+          <div><strong>Customers Affected:</strong> ${info.customers}</div>
+          <div><strong>Status:</strong> ${info.status}</div>
+          <div><strong>Est. Restoration:</strong> ${info.etr}</div>
+          <hr style="margin:6px 0;border:none;border-top:1px solid #cbd5e1;"/>
+          <details>
+            <summary style="cursor:pointer;color:#475569;font-size:12px;">Raw API Fields</summary>
+            <div style="margin-top:4px;font-size:11px;">${extraRows}</div>
+          </details>
+        </div>
+      `;
     }
 
     function zoomToOutages() {
       const bounds = outageLayer.getBounds();
       if (bounds.isValid()) {
-        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
+        map.fitBounds(bounds, { padding: [60, 60], maxZoom: 14 });
       } else {
-        // Fallback to Markham if 0 outages exist
         map.setView([43.876, -79.337], 12);
       }
     }
 
     async function fetchAllOutages() {
-      outageLayer.clearLayers();
+      if (isFetching) return;
+      isFetching = true;
+
       const statusEl = document.getElementById("updated-time");
       const dotEl = document.getElementById("status-dot");
-      statusEl.textContent = "Status: Scanning full territory...";
+      const listEl = document.getElementById("incident-list");
 
       try {
-        // Query layers 0, 1, and 2 in parallel to catch all outage points, polygons, and planned events
         const responses = await Promise.all([0, 1, 2].map(idx =>
           fetch(buildFullQueryUrl(idx))
             .then(r => r.ok ? r.json() : { features: [] })
@@ -139,52 +217,81 @@
         ));
 
         const allFeatures = responses.flatMap(r => Array.isArray(r.features) ? r.features : []);
-        console.log("Raw Alectra features returned:", allFeatures);
+        outageLayer.clearLayers();
+        listEl.innerHTML = "";
 
         let totalCustomers = 0;
-        allFeatures.forEach(feat => {
-          totalCustomers += getCustomerCount(feat.properties);
-        });
 
         if (allFeatures.length > 0) {
-          const geoJsonLayer = L.geoJSON(allFeatures, {
-            style: () => ({
-              color: "#f97316",
-              weight: 2,
-              fillColor: "#ea580c",
-              fillOpacity: 0.45
-            }),
-            pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
-              radius: 9,
-              color: "#f97316",
-              fillColor: "#ea580c",
-              fillOpacity: 0.85,
-              weight: 2
-            }),
-            onEachFeature: (feature, layer) => {
-              layer.bindPopup(formatPopup(feature.properties));
-            }
+          allFeatures.forEach((feat, index) => {
+            const info = extractDetails(feat.properties);
+            totalCustomers += info.customers;
+
+            // Render each affected polygon/point in bright RED
+            const singleLayer = L.geoJSON(feat, {
+              style: () => ({
+                color: "#dc2626",       // Bright red border
+                weight: 3,
+                fillColor: "#ef4444",   // Red shaded affected zone
+                fillOpacity: 0.45
+              }),
+              pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
+                radius: 10,
+                color: "#991b1b",
+                fillColor: "#ef4444",
+                fillOpacity: 0.9,
+                weight: 2.5
+              })
+            });
+
+            singleLayer.bindPopup(formatPopup(feat.properties));
+            outageLayer.addLayer(singleLayer);
+
+            // Add clickable card to the side panel showing Cause & Area
+            const card = document.createElement("div");
+            card.className = "incident-card";
+            card.innerHTML = `
+              <div class="badge-red">Cause: ${info.cause}</div>
+              <div style="font-weight:600;color:#f8fafc;">${info.area}</div>
+              <div style="color:#cbd5e1;font-size:0.8rem;margin-top:2px;">
+                Customers Out: <strong>${info.customers}</strong> • ETR: ${info.etr}
+              </div>
+            `;
+            card.onclick = () => {
+              const b = singleLayer.getBounds();
+              if (b.isValid()) {
+                map.fitBounds(b, { padding: [80, 80], maxZoom: 15 });
+              }
+              singleLayer.openPopup();
+            };
+            listEl.appendChild(card);
           });
-          outageLayer.addLayer(geoJsonLayer);
-          dotEl.style.background = "#f97316";
-          zoomToOutages();
+
+          dotEl.style.background = "#ef4444";
+          if (firstLoad) {
+            zoomToOutages();
+            firstLoad = false;
+          }
         } else {
           dotEl.style.background = "#22c55e";
+          listEl.innerHTML = `<div style="padding:8px 0;">No active outages or accidents reported in Alectra's feed right now.</div>`;
         }
 
-        document.getElementById("outage-count").textContent = `Total Outages: ${allFeatures.length}`;
+        document.getElementById("outage-count").textContent = `Outages: ${allFeatures.length}`;
         document.getElementById("cust-count").textContent = `Customers Out: ${totalCustomers}`;
-        statusEl.textContent = `Updated: ${new Date().toLocaleTimeString()}`;
+        statusEl.textContent = `Live (5s) • ${new Date().toLocaleTimeString()}`;
       } catch (err) {
         console.error(err);
-        dotEl.style.background = "#ef4444";
-        statusEl.textContent = "Status: Connection Error";
+        dotEl.style.background = "#eab308";
+        statusEl.textContent = "Status: Retrying...";
+      } finally {
+        isFetching = false;
       }
     }
 
     loadServiceBoundary();
     fetchAllOutages();
-    setInterval(fetchAllOutages, 120000);
+    setInterval(fetchAllOutages, 5000);
   </script>
 </body>
 </html>
