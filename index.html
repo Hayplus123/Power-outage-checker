@@ -106,7 +106,7 @@
       statusEl.textContent = "Status: Checking Alectra...";
 
       try {
-        // Query both Layer 0 (points) and Layer 1 (polygons) in parallel
+        // Query both Layer 0 (points) and Layer 1 (polygons) in parallel.
         const responses = await Promise.all([
           fetch(buildQueryUrl(0)).then(r => r.ok ? r.json() : { features: [] }).catch(() => ({ features: [] })),
           fetch(buildQueryUrl(1)).then(r => r.ok ? r.json() : { features: [] }).catch(() => ({ features: [] }))
