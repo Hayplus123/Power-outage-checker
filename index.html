@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Markham Live Power Outage Map</title>
+  <title>Alectra Full-Territory Power Outage Map</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
@@ -27,6 +27,8 @@
       border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 0.85rem;
     }
     button:hover { background: #1d4ed8; }
+    button.secondary { background: #334155; }
+    button.secondary:hover { background: #475569; }
     #map { flex: 1; width: 100%; }
     .leaflet-tile-pane {
       filter: invert(92%) hue-rotate(180deg) brightness(95%) contrast(90%);
@@ -35,60 +37,71 @@
 </head>
 <body>
   <header>
-    <div class="title"><span class="dot" id="status-dot"></span> Markham Power Outage Monitor</div>
+    <div class="title"><span class="dot" id="status-dot"></span> Alectra Full-Range Outage Monitor</div>
     <div class="stats">
-      <span class="pill" id="outage-count">Outages: --</span>
+      <span class="pill" id="outage-count">Total Outages: --</span>
       <span class="pill" id="cust-count">Customers Out: --</span>
       <span class="pill" id="updated-time">Status: Loading...</span>
-      <button onclick="fetchMarkhamOutages()">Refresh</button>
+      <button class="secondary" onclick="zoomToOutages()">Zoom to Outages</button>
+      <button onclick="fetchAllOutages()">Refresh</button>
     </div>
   </header>
   <div id="map"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
-    const BASE_SERVICE = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/DEV_Outage_Layers/FeatureServer";
+    const OUTAGE_SERVICE = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/DEV_Outage_Layers/FeatureServer";
+    const SERVICE_AREA_URL = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/Alectra_Service_Areas/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson";
 
-    // Markham bounding box (west, south, east, north)
-    const MARKHAM_BBOX = "-79.45,43.80,-79.20,43.96";
-
-    const map = L.map("map").setView([43.876, -79.337], 12);
+    // Centered broadly across Alectra's GTA / Golden Horseshoe / Barrie footprint
+    const map = L.map("map").setView([43.65, -79.55], 9);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
       attribution: "© OpenStreetMap contributors",
       maxZoom: 19
     }).addTo(map);
 
-    // Draw a subtle dashed boundary showing the Markham monitoring zone
-    L.rectangle([[43.80, -79.45], [43.96, -79.20]], {
-      color: "#38bdf8",
-      weight: 1,
-      fillOpacity: 0.03,
-      dashArray: "5, 5"
-    }).addTo(map);
+    const boundaryLayer = L.layerGroup().addTo(map);
+    const outageLayer = L.featureGroup().addTo(map);
 
-    const outageLayer = L.layerGroup().addTo(map);
+    // Load Alectra's official service territory outline once
+    async function loadServiceBoundary() {
+      try {
+        const res = await fetch(SERVICE_AREA_URL);
+        if (!res.ok) return;
+        const geojson = await res.json();
+        L.geoJSON(geojson, {
+          style: {
+            color: "#38bdf8",
+            weight: 1.5,
+            fillColor: "#38bdf8",
+            fillOpacity: 0.04,
+            dashArray: "4, 4"
+          }
+        }).addTo(boundaryLayer);
+      } catch (e) {
+        console.warn("Could not load service boundary outline:", e);
+      }
+    }
 
-    function buildQueryUrl(layerIndex) {
+    // No geographic bounding box = maximum range supported by this API
+    function buildFullQueryUrl(layerIndex) {
       const params = new URLSearchParams({
         where: "1=1",
-        geometry: MARKHAM_BBOX,
-        geometryType: "esriGeometryEnvelope",
-        inSR: "4326",
-        spatialRel: "esriSpatialRelIntersects",
         outFields: "*",
+        resultRecordCount: "2000",
         f: "geojson"
       });
-      return `${BASE_SERVICE}/${layerIndex}/query?${params.toString()}`;
+      return `${OUTAGE_SERVICE}/${layerIndex}/query?${params.toString()}`;
     }
 
     function formatPopup(props) {
-      if (!props || Object.keys(props).length === 0) return "<strong>Markham Outage</strong>";
+      if (!props || Object.keys(props).length === 0) return "<strong>Alectra Outage</strong>";
       const rows = Object.entries(props)
         .filter(([k, v]) => v !== null && v !== "" && !k.toLowerCase().includes("shape") && !k.toLowerCase().includes("objectid"))
-        .slice(0, 8)
+        .slice(0, 10)
         .map(([k, v]) => `<div><strong>${k}:</strong> ${v}</div>`)
         .join("");
-      return `<div style="color:#0f172a;font-size:13px;line-height:1.45;"><strong>Markham Outage Details</strong><hr style="margin:4px 0;"/>${rows}</div>`;
+      return `<div style="color:#0f172a;font-size:13px;line-height:1.45;"><strong>Outage Details</strong><hr style="margin:4px 0;"/>${rows}</div>`;
     }
 
     function getCustomerCount(props) {
@@ -101,22 +114,32 @@
       return 0;
     }
 
-    async function fetchMarkhamOutages() {
+    function zoomToOutages() {
+      const bounds = outageLayer.getBounds();
+      if (bounds.isValid()) {
+        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
+      } else {
+        // Fallback to Markham if 0 outages exist
+        map.setView([43.876, -79.337], 12);
+      }
+    }
+
+    async function fetchAllOutages() {
       outageLayer.clearLayers();
       const statusEl = document.getElementById("updated-time");
       const dotEl = document.getElementById("status-dot");
-      statusEl.textContent = "Status: Checking Alectra...";
+      statusEl.textContent = "Status: Scanning full territory...";
 
       try {
-        const responses = await Promise.all([
-          fetch(buildQueryUrl(0)).then(r => r.ok ? r.json() : { features: [] }).catch(() => ({ features: [] })),
-          fetch(buildQueryUrl(1)).then(r => r.ok ? r.json() : { features: [] }).catch(() => ({ features: [] }))
-        ]);
+        // Query layers 0, 1, and 2 in parallel to catch all outage points, polygons, and planned events
+        const responses = await Promise.all([0, 1, 2].map(idx =>
+          fetch(buildFullQueryUrl(idx))
+            .then(r => r.ok ? r.json() : { features: [] })
+            .catch(() => ({ features: [] }))
+        ));
 
-        const allFeatures = [
-          ...(responses[0].features || []),
-          ...(responses[1].features || [])
-        ];
+        const allFeatures = responses.flatMap(r => Array.isArray(r.features) ? r.features : []);
+        console.log("Raw Alectra features returned:", allFeatures);
 
         let totalCustomers = 0;
         allFeatures.forEach(feat => {
@@ -144,11 +167,12 @@
           });
           outageLayer.addLayer(geoJsonLayer);
           dotEl.style.background = "#f97316";
+          zoomToOutages();
         } else {
           dotEl.style.background = "#22c55e";
         }
 
-        document.getElementById("outage-count").textContent = `Outages: ${allFeatures.length}`;
+        document.getElementById("outage-count").textContent = `Total Outages: ${allFeatures.length}`;
         document.getElementById("cust-count").textContent = `Customers Out: ${totalCustomers}`;
         statusEl.textContent = `Updated: ${new Date().toLocaleTimeString()}`;
       } catch (err) {
@@ -158,8 +182,9 @@
       }
     }
 
-    fetchMarkhamOutages();
-    setInterval(fetchMarkhamOutages, 120000);
+    loadServiceBoundary();
+    fetchAllOutages();
+    setInterval(fetchAllOutages, 120000);
   </script>
 </body>
 </html>
