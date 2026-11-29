@@ -3,11 +3,31 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Alectra Live Power Outage Map (5s Live)</title>
+  <title>Alectra Live Outage & Severity Monitor</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
-    body { background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100vh; }
+    body { background: #0f172a; color: #f8fafc; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+
+    /* Offline / Reconnect Red Banner */
+    #offline-banner {
+      display: none;
+      background: #dc2626;
+      color: #ffffff;
+      text-align: center;
+      padding: 8px 14px;
+      font-weight: 700;
+      font-size: 0.88rem;
+      letter-spacing: 0.2px;
+      border-bottom: 2px solid #991b1b;
+      z-index: 2000;
+      animation: pulseBanner 1.6s infinite;
+    }
+    @keyframes pulseBanner {
+      0%, 100% { background: #dc2626; }
+      50% { background: #b91c1c; }
+    }
+
     header {
       padding: 10px 16px;
       background: #1e293b;
@@ -30,18 +50,20 @@
     button:hover { background: #1d4ed8; }
     button.secondary { background: #334155; }
     button.secondary:hover { background: #475569; }
+
     .main-container { position: relative; flex: 1; display: flex; }
     #map { flex: 1; width: 100%; height: 100%; }
     .leaflet-tile-pane {
       filter: invert(92%) hue-rotate(180deg) brightness(95%) contrast(90%);
     }
-    /* Floating incident & accident feed panel */
+
+    /* Floating incident & cause panel */
     #incident-panel {
       position: absolute;
       top: 12px;
       right: 12px;
-      width: 300px;
-      max-height: calc(100% - 24px);
+      width: 315px;
+      max-height: calc(100% - 115px);
       overflow-y: auto;
       background: rgba(15, 23, 42, 0.92);
       backdrop-filter: blur(6px);
@@ -60,7 +82,7 @@
     }
     .incident-card {
       background: #1e293b;
-      border-left: 4px solid #ef4444;
+      border-left: 5px solid #22c55e;
       padding: 8px 10px;
       border-radius: 6px;
       margin-bottom: 8px;
@@ -68,20 +90,43 @@
       transition: background 0.15s;
     }
     .incident-card:hover { background: #334155; }
-    .badge-red {
+    .sev-badge {
       display: inline-block;
-      background: rgba(239, 68, 68, 0.2);
-      color: #fca5a5;
-      border: 1px solid #ef4444;
-      padding: 2px 6px;
+      padding: 2px 7px;
       border-radius: 4px;
-      font-weight: 600;
-      font-size: 0.75rem;
+      font-weight: 700;
+      font-size: 0.72rem;
+      text-transform: uppercase;
       margin-bottom: 4px;
+    }
+
+    /* Bottom-Left Severity Legend */
+    #legend {
+      position: absolute;
+      bottom: 20px;
+      left: 12px;
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid #334155;
+      border-radius: 8px;
+      padding: 10px 12px;
+      z-index: 999;
+      font-size: 0.78rem;
+      color: #e2e8f0;
+    }
+    .legend-title { font-weight: 700; margin-bottom: 6px; color: #f8fafc; }
+    .legend-row { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; }
+    .swatch { width: 13px; height: 13px; border-radius: 3px; border: 1px solid #64748b; display: inline-block; }
+    .site-icon-sample {
+      width: 13px; height: 13px; border-radius: 50%;
+      background: #f97316; border: 3px solid #ef4444; display: inline-block;
     }
   </style>
 </head>
 <body>
+  <div id="offline-banner">
+    OFFLINE / CONNECTION LOST — Reconnecting automatically every 5 seconds...
+  </div>
+
   <header>
     <div class="title"><span class="dot" id="status-dot"></span> Alectra Live Outage Monitor (5s)</div>
     <div class="stats">
@@ -95,9 +140,20 @@
 
   <div class="main-container">
     <div id="map"></div>
+
     <div id="incident-panel">
-      <h3>Active Outages & Causes</h3>
+      <h3>Active Outages & Severity</h3>
       <div id="incident-list" style="color:#94a3b8;">Checking Alectra feed...</div>
+    </div>
+
+    <div id="legend">
+      <div class="legend-title">Severity & Site Key</div>
+      <div class="legend-row"><span class="site-icon-sample"></span> Incident Site (Thick Severity Border)</div>
+      <div class="legend-row"><span class="swatch" style="background:#22c55e;"></span> Level 1: Minor (< 50 cust.)</div>
+      <div class="legend-row"><span class="swatch" style="background:#eab308;"></span> Level 2: Moderate (50–249)</div>
+      <div class="legend-row"><span class="swatch" style="background:#f97316;"></span> Level 3: Elevated (250–999)</div>
+      <div class="legend-row"><span class="swatch" style="background:#ef4444;"></span> Level 4: Major (1,000–4,999)</div>
+      <div class="legend-row"><span class="swatch" style="background:#090d16;border-color:#94a3b8;"></span> Level 5: Critical (5,000+ / Severe)</div>
     </div>
   </div>
 
@@ -116,6 +172,58 @@
     const outageLayer = L.featureGroup().addTo(map);
     let firstLoad = true;
     let isFetching = false;
+    let reconnectAttempt = 0;
+
+    // 5-tier severity calculator (Green -> Yellow -> Orange -> Red -> Black)
+    function getSeverity(customers, cause) {
+      const c = (cause || "").toLowerCase();
+      const isEmergencyCause = /accident|collision|vehicle|fire|downed|wire|storm|emergency/.test(c);
+
+      if (customers >= 5000) {
+        return { level: 5, label: "Critical", color: "#090d16", borderColor: "#f8fafc", textColor: "#f8fafc", fillOpacity: 0.65 };
+      }
+      if (customers >= 1000 || (isEmergencyCause && customers >= 250)) {
+        return { level: 4, label: "Major", color: "#ef4444", borderColor: "#ef4444", textColor: "#ffffff", fillOpacity: 0.45 };
+      }
+      if (customers >= 250 || isEmergencyCause) {
+        return { level: 3, label: "Elevated", color: "#f97316", borderColor: "#f97316", textColor: "#ffffff", fillOpacity: 0.42 };
+      }
+      if (customers >= 50) {
+        return { level: 2, label: "Moderate", color: "#eab308", borderColor: "#eab308", textColor: "#0f172a", fillOpacity: 0.40 };
+      }
+      return { level: 1, label: "Minor", color: "#22c55e", borderColor: "#22c55e", textColor: "#0f172a", fillOpacity: 0.35 };
+    }
+
+    // Advanced fallback radius estimation (in meters) when polygon geometry is missing
+    function estimateAffectedRadiusMeters(customers, cause) {
+      const baseRadius = 220;
+      const customerSpread = Math.sqrt(Math.max(1, customers)) * 45;
+      const causeMultiplier = /storm|feeder|substation|transmission/i.test(cause || "") ? 1.4 : 1.0;
+      return Math.min(3500, Math.max(250, Math.round((baseRadius + customerSpread) * causeMultiplier)));
+    }
+
+    function setOfflineState(offline, reason) {
+      const banner = document.getElementById("offline-banner");
+      const dotEl = document.getElementById("status-dot");
+      const statusEl = document.getElementById("updated-time");
+
+      if (offline) {
+        reconnectAttempt += 1;
+        banner.style.display = "block";
+        banner.textContent = `OFFLINE (${reason || "Network / API unreachable"}) — Reconnect attempt #${reconnectAttempt} in 5s...`;
+        dotEl.style.background = "#ef4444";
+        statusEl.textContent = `Offline • Retry #${reconnectAttempt}`;
+      } else {
+        reconnectAttempt = 0;
+        banner.style.display = "none";
+      }
+    }
+
+    window.addEventListener("offline", () => setOfflineState(true, "Browser Offline"));
+    window.addEventListener("online", () => {
+      setOfflineState(false);
+      fetchAllOutages();
+    });
 
     async function loadServiceBoundary() {
       try {
@@ -146,7 +254,6 @@
       return `${OUTAGE_SERVICE}/${layerIndex}/query?${params.toString()}`;
     }
 
-    // Extract key fields (Cause/Accident, Area/Municipality, Customers, ETR) regardless of exact column casing
     function extractDetails(props) {
       if (!props) return { cause: "Under Investigation", area: "Alectra Territory", customers: 0, etr: "TBD", status: "Active" };
       let cause = "Under Investigation";
@@ -166,7 +273,7 @@
       return { cause, area, customers, etr, status };
     }
 
-    function formatPopup(props) {
+    function formatPopup(props, sev, isEstimatedZone, estRadius) {
       const info = extractDetails(props);
       const extraRows = Object.entries(props || {})
         .filter(([k, v]) => v !== null && v !== "" && !/shape|objectid|globalid/i.test(k))
@@ -174,15 +281,21 @@
         .map(([k, v]) => `<div><strong>${k}:</strong> ${v}</div>`)
         .join("");
 
+      const zoneNote = isEstimatedZone
+        ? `<div style="color:#b45309;font-size:11px;margin-top:4px;"><em>* Affected zone estimated (~${estRadius}m radius) from customer load</em></div>`
+        : `<div style="color:#15803d;font-size:11px;margin-top:4px;"><em>* Exact affected polygon reported by Alectra</em></div>`;
+
       return `
-        <div style="color:#0f172a;font-size:13px;line-height:1.45;min-width:200px;">
-          <div style="background:#fee2e2;color:#991b1b;padding:4px 8px;border-radius:4px;font-weight:700;margin-bottom:6px;">
-            Cause: ${info.cause}
+        <div style="color:#0f172a;font-size:13px;line-height:1.45;min-width:215px;">
+          <div style="background:${sev.color};color:${sev.textColor};padding:4px 8px;border-radius:4px;font-weight:700;margin-bottom:6px;border:1px solid #334155;">
+            Severity: ${sev.label} (Level ${sev.level})
           </div>
+          <div><strong>Cause / Incident:</strong> ${info.cause}</div>
           <div><strong>Area:</strong> ${info.area}</div>
           <div><strong>Customers Affected:</strong> ${info.customers}</div>
-          <div><strong>Status:</strong> ${info.status}</div>
+          <div><strong>Crew Status:</strong> ${info.status}</div>
           <div><strong>Est. Restoration:</strong> ${info.etr}</div>
+          ${zoneNote}
           <hr style="margin:6px 0;border:none;border-top:1px solid #cbd5e1;"/>
           <details>
             <summary style="cursor:pointer;color:#475569;font-size:12px;">Raw API Fields</summary>
@@ -203,18 +316,34 @@
 
     async function fetchAllOutages() {
       if (isFetching) return;
-      isFetching = true;
+      if (!navigator.onLine) {
+        setOfflineState(true, "No Internet");
+        return;
+      }
 
+      isFetching = true;
       const statusEl = document.getElementById("updated-time");
       const dotEl = document.getElementById("status-dot");
       const listEl = document.getElementById("incident-list");
 
       try {
-        const responses = await Promise.all([0, 1, 2].map(idx =>
-          fetch(buildFullQueryUrl(idx))
-            .then(r => r.ok ? r.json() : { features: [] })
-            .catch(() => ({ features: [] }))
-        ));
+        // Require at least one valid HTTP 200 response to consider connection online
+        let successfulQueries = 0;
+        const responses = await Promise.all([0, 1, 2].map(async idx => {
+          const res = await fetch(buildFullQueryUrl(idx), { cache: "no-store" });
+          if (res.ok) {
+            successfulQueries += 1;
+            return res.json();
+          }
+          return { features: [] };
+        }));
+
+        if (successfulQueries === 0) {
+          throw new Error("All Alectra endpoints failed");
+        }
+
+        // Connection succeeded: hide offline banner
+        setOfflineState(false);
 
         const allFeatures = responses.flatMap(r => Array.isArray(r.features) ? r.features : []);
         outageLayer.clearLayers();
@@ -223,51 +352,88 @@
         let totalCustomers = 0;
 
         if (allFeatures.length > 0) {
-          allFeatures.forEach((feat, index) => {
+          allFeatures.forEach(feat => {
             const info = extractDetails(feat.properties);
             totalCustomers += info.customers;
+            const sev = getSeverity(info.customers, info.cause);
+            const geomType = feat.geometry ? feat.geometry.type : "";
+            const isPolygon = geomType === "Polygon" || geomType === "MultiPolygon";
+            const estRadius = estimateAffectedRadiusMeters(info.customers, info.cause);
 
-            // Render each affected polygon/point in bright RED
-            const singleLayer = L.geoJSON(feat, {
-              style: () => ({
-                color: "#dc2626",       // Bright red border
-                weight: 3,
-                fillColor: "#ef4444",   // Red shaded affected zone
-                fillOpacity: 0.45
-              }),
-              pointToLayer: (feature, latlng) => L.circleMarker(latlng, {
+            const group = L.featureGroup();
+            let siteLatLng = null;
+
+            if (isPolygon) {
+              // 1. Render reported affected area shaded by severity
+              const polyLayer = L.geoJSON(feat, {
+                style: {
+                  color: sev.borderColor,
+                  weight: 2.5,
+                  fillColor: sev.color,
+                  fillOpacity: sev.fillOpacity
+                }
+              });
+              group.addLayer(polyLayer);
+              siteLatLng = polyLayer.getBounds().getCenter();
+            } else if (feat.geometry && feat.geometry.type === "Point") {
+              const [lng, lat] = feat.geometry.coordinates;
+              siteLatLng = L.latLng(lat, lng);
+
+              // 2. Fallback: Draw estimated affected zone circle colored by severity
+              const estZoneCircle = L.circle(siteLatLng, {
+                radius: estRadius,
+                color: sev.borderColor,
+                weight: 2,
+                dashArray: "6, 4",
+                fillColor: sev.color,
+                fillOpacity: sev.fillOpacity
+              });
+              group.addLayer(estZoneCircle);
+            }
+
+            // 3. Draw the Incident Site Marker (Orange core + thick 4px Severity border)
+            if (siteLatLng) {
+              const siteMarker = L.circleMarker(siteLatLng, {
                 radius: 10,
-                color: "#991b1b",
-                fillColor: "#ef4444",
-                fillOpacity: 0.9,
-                weight: 2.5
-              })
-            });
+                color: sev.borderColor,   // Thick outer border = Severity
+                weight: 4.5,
+                fillColor: "#f97316",     // Orange core = Site where it happened
+                fillOpacity: 1
+              });
+              group.addLayer(siteMarker);
+            }
 
-            singleLayer.bindPopup(formatPopup(feat.properties));
-            outageLayer.addLayer(singleLayer);
+            const popupHtml = formatPopup(feat.properties, sev, !isPolygon, estRadius);
+            group.bindPopup(popupHtml);
+            outageLayer.addLayer(group);
 
-            // Add clickable card to the side panel showing Cause & Area
+            // Side panel card
             const card = document.createElement("div");
             card.className = "incident-card";
+            card.style.borderLeftColor = sev.borderColor;
             card.innerHTML = `
-              <div class="badge-red">Cause: ${info.cause}</div>
+              <span class="sev-badge" style="background:${sev.color};color:${sev.textColor};border:1px solid #475569;">
+                ${sev.label} • ${info.cause}
+              </span>
               <div style="font-weight:600;color:#f8fafc;">${info.area}</div>
               <div style="color:#cbd5e1;font-size:0.8rem;margin-top:2px;">
                 Customers Out: <strong>${info.customers}</strong> • ETR: ${info.etr}
               </div>
+              <div style="color:#94a3b8;font-size:0.74rem;margin-top:2px;">
+                ${isPolygon ? "Reported affected area" : `Estimated zone (~${estRadius}m)`}
+              </div>
             `;
             card.onclick = () => {
-              const b = singleLayer.getBounds();
+              const b = group.getBounds();
               if (b.isValid()) {
                 map.fitBounds(b, { padding: [80, 80], maxZoom: 15 });
               }
-              singleLayer.openPopup();
+              group.openPopup();
             };
             listEl.appendChild(card);
           });
 
-          dotEl.style.background = "#ef4444";
+          dotEl.style.background = "#f97316";
           if (firstLoad) {
             zoomToOutages();
             firstLoad = false;
@@ -281,9 +447,8 @@
         document.getElementById("cust-count").textContent = `Customers Out: ${totalCustomers}`;
         statusEl.textContent = `Live (5s) • ${new Date().toLocaleTimeString()}`;
       } catch (err) {
-        console.error(err);
-        dotEl.style.background = "#eab308";
-        statusEl.textContent = "Status: Retrying...";
+        console.error("Connection check failed:", err);
+        setOfflineState(true, "API / Network Unreachable");
       } finally {
         isFetching = false;
       }
