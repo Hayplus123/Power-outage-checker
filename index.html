@@ -54,7 +54,7 @@
       position: absolute;
       top: 12px;
       right: 12px;
-      width: 325px;
+      width: 335px;
       max-height: calc(100% - 125px);
       overflow-y: auto;
       background: rgba(15, 23, 42, 0.92);
@@ -95,6 +95,14 @@
       color: #93c5fd;
       font-weight: 700;
       margin-bottom: 2px;
+    }
+    #feed-debug {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid #334155;
+      font-size: 0.74rem;
+      color: #94a3b8;
+      line-height: 1.4;
     }
 
     #legend {
@@ -140,12 +148,13 @@
     <div id="incident-panel">
       <h3>Active Outages & Severity</h3>
       <div id="incident-list" style="color:#94a3b8;">Checking utilities...</div>
+      <div id="feed-debug">Feed Debugger: Waiting for first poll...</div>
     </div>
 
     <div id="legend">
       <div class="legend-title">Severity & Site Key</div>
       <div class="legend-row"><span class="site-icon-sample"></span> Incident Site (Thick Severity Border)</div>
-      <div class="legend-row"><span class="swatch" style="background:#22c55e;"></span> Level 1: Minor (< 50)</div>
+      <div class="legend-row"><span class="swatch" style="background:#22c55e;"></span> Level 1: Minor (&lt; 50)</div>
       <div class="legend-row"><span class="swatch" style="background:#eab308;"></span> Level 2: Moderate (50–249)</div>
       <div class="legend-row"><span class="swatch" style="background:#f97316;"></span> Level 3: Elevated (250–999)</div>
       <div class="legend-row"><span class="swatch" style="background:#ef4444;"></span> Level 4: Major (1,000–4,999)</div>
@@ -160,9 +169,21 @@
     const ALECTRA_SERVICE = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/DEV_Outage_Layers/FeatureServer";
     const ALECTRA_BOUNDARY = "https://services8.arcgis.com/BiisLrqUuQvkdMCP/arcgis/rest/services/Alectra_Service_Areas/FeatureServer/0/query?where=1%3D1&outFields=*&f=geojson";
 
+    // Quadkeys currently queried by the Apps Script proxy (shown in the Feed Debugger)
+    const QUERIED_HONI_CLUSTERS = [
+      "02131", "03020", "03021", "03030", "02133",
+      "03022", "03023", "03032", "02311", "03200",
+      "03201", "03210"
+    ];
+    const QUERIED_OTTAWA_CLUSTERS = [
+      "03023020", "03023021", "03023030", "03023031",
+      "03023022", "03023023", "03023032", "03023033",
+      "03023200", "03023201", "03023210", "03023211"
+    ];
+
     const map = L.map("map").setView([44.2, -79.5], 7);
     L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution: "© OpenStreetMap contributors",
+      attribution: "&copy; OpenStreetMap contributors",
       maxZoom: 19
     }).addTo(map);
 
@@ -171,6 +192,18 @@
     let firstLoad = true;
     let isFetching = false;
     let reconnectAttempt = 0;
+
+    function formatTimestampValue(val) {
+      if (typeof val === "number" && val > 1e11) {
+        const d = new Date(val);
+        return isNaN(d.getTime()) ? String(val) : d.toLocaleString();
+      }
+      if (typeof val === "string" && /^\d{12,13}$/.test(val.trim())) {
+        const d = new Date(Number(val.trim()));
+        return isNaN(d.getTime()) ? val : d.toLocaleString();
+      }
+      return val;
+    }
 
     function getSeverity(customers, cause) {
       const c = (cause || "").toLowerCase();
@@ -246,12 +279,9 @@
         if (/muni|city|town|area|region|community|location/i.test(k) && typeof v === "string") area = v;
         if (/cust|affect|count/i.test(k) && typeof v === "number") customers = v;
         if (/etr|restor|est/i.test(k)) {
-  if (typeof v === "number" && v > 1e11) {
-    etr = new Date(v).toLocaleString();
-  } else {
-    etr = v;
-  }
-}
+          etr = formatTimestampValue(v);
+        }
+        if (/status|crew/i.test(k) && typeof v === "string") status = v;
       }
 
       let polygonCoords = null;
@@ -331,12 +361,15 @@
         : "Hydro Ottawa: Check";
 
       const list = Array.isArray(data.incidents) ? data.incidents : [];
-      return list
+      const incidents = list
         .filter(item => item.siteLatLng && typeof item.siteLatLng.lat === "number" && typeof item.siteLatLng.lng === "number")
         .map(item => ({
           ...item,
+          etr: formatTimestampValue(item.etr),
           siteLatLng: L.latLng(item.siteLatLng.lat, item.siteLatLng.lng)
         }));
+
+      return { incidents, honiInfo, ottawaInfo };
     }
 
     function zoomToOutages() {
@@ -359,20 +392,22 @@
       const statusEl = document.getElementById("updated-time");
       const dotEl = document.getElementById("status-dot");
       const listEl = document.getElementById("incident-list");
+      const debugEl = document.getElementById("feed-debug");
 
       try {
-        const [alectraItems, kubraItems] = await Promise.all([
+        const [alectraItems, kubraResult] = await Promise.all([
           fetchAlectra(),
           fetchKubraProxy().catch(err => {
             console.warn("KUBRA proxy error:", err.message);
             document.getElementById("honi-status").textContent = "Hydro One: Retry";
             document.getElementById("ottawa-status").textContent = "Hydro Ottawa: Retry";
-            return [];
+            return { incidents: [], honiInfo: null, ottawaInfo: null };
           })
         ]);
 
         setOfflineState(false);
 
+        const kubraItems = kubraResult.incidents || [];
         const combined = [...alectraItems, ...kubraItems];
         outageLayer.clearLayers();
         listEl.innerHTML = "";
@@ -462,8 +497,17 @@
           }
         } else {
           dotEl.style.background = "#22c55e";
-          listEl.innerHTML = `<div style="padding:8px 0;">No active outages reported right now across Alectra, Hydro One, or Hydro Ottawa.</div>`;
+          listEl.innerHTML = `<div style="padding:8px 0;">No active outages matched in the currently queried tiles.</div>`;
         }
+
+        const honiCount = kubraItems.filter(i => i.utility === "Hydro One").length;
+        const ottawaCount = kubraItems.filter(i => i.utility === "Hydro Ottawa").length;
+        debugEl.innerHTML = `
+          <strong>Tile & Feed Debugger:</strong><br/>
+          • Alectra features: <strong>${alectraItems.length}</strong><br/>
+          • Hydro One pins: <strong>${honiCount}</strong> (${QUERIED_HONI_CLUSTERS.length} tiles: ${QUERIED_HONI_CLUSTERS.join(", ")})<br/>
+          • Hydro Ottawa pins: <strong>${ottawaCount}</strong> (${QUERIED_OTTAWA_CLUSTERS.length} tiles)
+        `;
 
         document.getElementById("outage-count").textContent = `Outages: ${combined.length}`;
         document.getElementById("cust-count").textContent = `Customers Out: ${totalCustomers.toLocaleString()}`;
