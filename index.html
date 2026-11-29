@@ -245,8 +245,6 @@
         if (/cause|reason|accident|incident|type/i.test(k) && typeof v === "string") cause = v;
         if (/muni|city|town|area|region|community|location/i.test(k) && typeof v === "string") area = v;
         if (/cust|affect|count/i.test(k) && typeof v === "number") customers = v;
-        if (/etr|restor|est/i.test(k)) etr = v;
-        if (/status|crew/i.test(k) && typeof v === "string") status = v;
         if (/etr|restor|est/i.test(k)) {
   if (typeof v === "number" && v > 1e11) {
     etr = new Date(v).toLocaleString();
